@@ -121,6 +121,12 @@ tr.tot td{font-weight:800;border-bottom:0}
     <div style="text-align:left" class="small mut" id="hSvcSub"></div></div>
     <div class="bar"><i id="hSvcBar" style="width:0"></i></div>
   </div>
+  <div class="card only903" id="hWear" onclick="setWearMax()" style="cursor:pointer">
+    <div class="row"><div><div class="mut small">תחזוקה ותיקונים · 12 חודשים</div><div style="font-size:22px;font-weight:800" id="hWearV">–</div></div>
+    <div style="text-align:left" class="small mut" id="hWearSub"></div></div>
+    <div class="bar"><i id="hWearBar" style="width:0"></i></div>
+    <div class="small mut" id="hWearNote" style="margin-top:6px"></div>
+  </div>
   <div class="card" id="hFc" onclick="go('forecast')" style="cursor:pointer">
     <div class="row"><h2>צפוי ב־60 הימים הקרובים</h2><span class="mut small">צפי ›</span></div>
     <div class="list" id="hFcList"></div>
@@ -419,6 +425,31 @@ function itemHtml(e){
   const sub=[new Date(e.date.slice(0,10)).toLocaleDateString('he-IL',{day:'numeric',month:'short',year:'2-digit'}), e.monthly?'סיכום חודשי':'', extra, e.note||''].filter(Boolean).join(' · ');
   return `<div class="it" onclick="editItem('${e.id}')"><div class="ic" style="background:${col}22;color:${col}">${c.i}</div><div class="t"><b>${e.vendor||c.n}</b><small>${sub}</small></div><div class="a">${e.amount?ils(e.amount,e.amount<100?2:0):'<span class=mut>–</span>'}</div></div>`;
 }
+
+// ---- תחזוקה ותיקונים: מתי הרכב מתחיל לעלות יותר מדי ----
+const isoDays=n=>new Date(Date.now()+n*864e5).toISOString().slice(0,10);
+const WEAR_CATS=['service','tires','repair'];
+let WEAR_MAX=25000; try{ WEAR_MAX=+localStorage.getItem('niro903.wearMax')||25000; }catch(e){}
+function setWearMax(){
+  const v=prompt('סף שנתי לתחזוקה ותיקונים (₪).\nלמשל: שנה של החזרים על רכב חלופי',WEAR_MAX);
+  if(v===null) return; const n=+String(v).replace(/[^\d.]/g,''); if(!n) return;
+  WEAR_MAX=n; try{localStorage.setItem('niro903.wearMax',n);}catch(e){} renderWear();
+}
+function renderWear(){
+  if(!$('hWear')) return;
+  const t=dnum(today()), win=(a,b)=>EX().filter(e=>WEAR_CATS.includes(e.cat)&&dnum(e.date)>t-b&&dnum(e.date)<=t-a);
+  const sum=a=>a.reduce((x,e)=>x+ +e.amount,0);
+  const cur=win(0,365), prev=win(365,730), c=sum(cur), pv=sum(prev);
+  const by=Object.fromEntries(WEAR_CATS.map(k=>[k,sum(cur.filter(e=>e.cat===k))]));
+  const km=kmAt(today())&&kmAt(isoDays(-365))?kmAt(today())-kmAt(isoDays(-365)):0;
+  $('hWearV').textContent=ils(c);
+  const pct=Math.min(100,c/WEAR_MAX*100);
+  $('hWearBar').style.width=pct+'%'; $('hWearBar').style.background=pct>=100?css('bad'):pct>=70?css('warn'):css('acc');
+  $('hWearSub').innerHTML=`${km?'₪'+fmt(c/km*1000)+' ל־1,000 ק"מ<br>':''}${pv?(c>pv?'▲ ':'▼ ')+'שנה קודמת '+ils(pv):''}`;
+  const parts=WEAR_CATS.filter(k=>by[k]).map(k=>`${CATS[k].n} ${ils(by[k])}`).join(' · ');
+  const msg=pct>=100?'<span class="warn">עברת את הסף. זה הזמן לשקול החלפה.</span>':pct>=70?'<span class="warn">מתקרב לסף.</span>':'';
+  $('hWearNote').innerHTML=`${parts}${parts?'<br>':''}סף להחלפה: ${ils(WEAR_MAX)} בשנה (לחץ לשינוי) ${msg}`;
+}
 function renderHome(){
   const bm=byMonthCat(), cur=ym(today());
   const cm=bm[cur]||{}; const tot=Object.values(cm).reduce((a,b)=>a+b,0);
@@ -457,6 +488,7 @@ function renderHome(){
     const l=ins.filter(e=>e.cat===cat).sort((a,b)=>a.date<b.date?1:-1)[0];
     if(l){ const m=(l.note||'').match(/עד (\d{4}-\d\d-\d\d)/); if(m){ const dd=(dnum(m[1])-dnum(today())); if(dd<45&&dd>-30) al.push(`${cat==='insurance'?'🛡️ הביטוח':'📄 הרישוי'} מסתיים ב־${new Date(m[1]).toLocaleDateString('he-IL')}`);} }
   }
+  renderWear();
   $('hAlerts').style.display=al.length?'':'none'; $('hAlerts').innerHTML=al.map(a=>`<div class="warn">${a}</div>`).join('');
   const rec=[...EX()].sort((a,b)=>a.date<b.date?1:-1).slice(0,6);
   $('hRecent').innerHTML=rec.map(itemHtml).join('');
