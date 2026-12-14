@@ -127,6 +127,15 @@ tr.tot td{font-weight:800;border-bottom:0}
     <div class="bar"><i id="hWearBar" style="width:0"></i></div>
     <div class="small mut" id="hWearNote" style="margin-top:6px"></div>
   </div>
+  <div class="card only404" id="hQuota">
+    <div class="row"><div><div class="mut small">מכסת ק"מ · ליסינג</div><div style="font-size:22px;font-weight:800" id="qHead">–</div></div>
+    <div style="text-align:left" class="small mut" id="qSide"></div></div>
+    <div class="small mut" style="margin-top:10px">ק"מ שנסעת</div>
+    <div class="bar" style="margin-top:4px"><i id="qKmBar" style="width:0"></i></div>
+    <div class="small mut" style="margin-top:6px">זמן שעבר מהחוזה</div>
+    <div class="bar" style="margin-top:4px"><i id="qTimeBar" style="width:0;background:var(--acc2)"></i></div>
+    <div class="list small" id="qLines" style="margin-top:10px;line-height:1.7"></div>
+  </div>
   <div class="card" id="hFc" onclick="go('forecast')" style="cursor:pointer">
     <div class="row"><h2>צפוי ב־60 הימים הקרובים</h2><span class="mut small">צפי ›</span></div>
     <div class="list" id="hFcList"></div>
@@ -258,6 +267,8 @@ const CATS = {
 };
 const NOVAT = new Set(['insurance','license']);
 const SERVICE_INTERVAL = 15000;
+// 404 lease contract (Albar, Appendix A): 36 months from the first charge, 10,000 km/yr, 0.50+VAT per extra km, settled at lease end
+const LEASE404 = {start:'2025-10-14', end:'2028-10-14', quota:30000, startKm:0, perKm:0.59};
 let CAR='903'; try{ CAR=localStorage.getItem('niro903.car')||'903'; }catch(e){}
 let FCAR=CAR, RCAR=CAR;
 const carOf = x => x.car||'903';
@@ -378,6 +389,7 @@ function toggleUnit(){ setUnit(UNIT==='l100'?'kmpl':'l100'); }
 /* ---------- derived data ---------- */
 function odoPoints(){
   const pts=[...DB.odometer.filter(o=>carOf(o)===CAR).map(o=>({d:o.date.slice(0,10),km:+o.km})), ...EX().filter(e=>e.km).map(e=>({d:e.date.slice(0,10),km:+e.km}))];
+  if(CAR==='404') pts.push({d:LEASE404.start,km:LEASE404.startKm}); // new car at delivery
   pts.sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:a.km-b.km);
   const out=[]; for(const p of pts){ if(!out.length||p.km>=out[out.length-1].km) out.push(p); }
   return out;
@@ -450,7 +462,37 @@ function renderWear(){
   const msg=pct>=100?'<span class="warn">עברת את הסף. זה הזמן לשקול החלפה.</span>':pct>=70?'<span class="warn">מתקרב לסף.</span>':'';
   $('hWearNote').innerHTML=`${parts}${parts?'<br>':''}סף להחלפה: ${ils(WEAR_MAX)} בשנה (לחץ לשינוי) ${msg}`;
 }
+function leaseQuota(){ // computed with CAR==='404'
+  const L=LEASE404, t=today(), p=odoPoints(), last=p[p.length-1];
+  const total=dnum(L.end)-dnum(L.start), gone=Math.min(total,Math.max(0,dnum(t)-dnum(L.start))), left=total-gone;
+  const measured=p.length>1;
+  const used=Math.max(0,Math.round((kmAt(t)||0)-L.startKm));
+  const pace=gone>0?used/gone:0; // whole-lease average km/day — the charge is settled on the total
+  const proj=Math.round(used+pace*left), over=Math.max(0,proj-L.quota);
+  const allowedNow=L.quota*gone/total, diff=Math.round(used-allowedNow);
+  const monthsLeft=left/30.44, perMonth=monthsLeft>0?(L.quota-used)/monthsLeft:0;
+  const hitDate=pace>0&&used<L.quota&&used+pace*left>L.quota?addDays(t,(L.quota-used)/pace):null;
+  return {L,used,gone,total,left,pace,proj,over,cost:over*L.perKm,diff,perMonth,hitDate,last,measured};
+}
+function renderQuota(){
+  if(CAR!=='404') return;
+  const q=leaseQuota(), L=q.L, d=x=>new Date(x).toLocaleDateString('he-IL',{day:'numeric',month:'numeric',year:'2-digit'});
+  if(!q.measured){ $('qHead').textContent='–'; $('qSide').textContent=''; $('qLines').innerHTML='<div>עדכן ק"מ כדי לחשב את הקצב</div>'; return; }
+  const kmPct=Math.min(100,q.used/L.quota*100), tPct=q.gone/q.total*100;
+  const col=q.diff>1000?css('bad'):q.diff>0?css('warn'):css('acc');
+  $('qHead').innerHTML=q.diff>0?`<span style="color:${col}">${fmt(q.diff)} ק"מ מעל הקצב</span>`:`<span style="color:${col}">${fmt(-q.diff)} ק"מ מתחת לקצב</span>`;
+  $('qSide').innerHTML=`${fmt(q.used)} / ${fmt(L.quota)}<br>סיום ${d(L.end)}`;
+  $('qKmBar').style.width=kmPct+'%'; $('qKmBar').style.background=col; $('qTimeBar').style.width=tPct+'%';
+  const lines=[
+    `📏 נסעת ${fmt(q.used)} ק"מ (${fmt(kmPct)}%) · עבר ${fmt(tPct)}% מהזמן`,
+    q.used<L.quota?`🎯 נשארו ${fmt(L.quota-q.used)} ק"מ · ${fmt(Math.max(0,q.perMonth))} ק"מ לחודש עד הסוף`:`⚠️ עברת את המכסה ב־${fmt(q.used-L.quota)} ק"מ`,
+    `📈 בקצב הנוכחי (${fmt(q.pace*30.44)} ק"מ לחודש): ${fmt(q.proj)} ק"מ בסוף החוזה`,
+    q.over>0?`<span class="warn">💸 חריגה צפויה ${fmt(q.over)} ק"מ × ₪${L.perKm} = ${ils(q.cost)}${q.hitDate?' · המכסה תיגמר בערך ב־'+d(q.hitDate):''}</span>`:`✅ אין חריגה צפויה · מרווח ${fmt(L.quota-q.proj)} ק"מ`,
+    `<span class="mut">נמדד ${fmt(q.last.km)} ב־${d(q.last.d)} · נגבה בסוף החוזה, צמוד למדד · לא נגבה אם קונים את הרכב</span>`];
+  $('qLines').innerHTML=lines.map(x=>`<div>${x}</div>`).join('');
+}
 function renderHome(){
+  renderQuota();
   const bm=byMonthCat(), cur=ym(today());
   const cm=bm[cur]||{}; const tot=Object.values(cm).reduce((a,b)=>a+b,0);
   $('hMonth').textContent=ils(tot);
@@ -641,6 +683,9 @@ function forecast(){
     if(due<=end) items.push({date:due,cat,amount:Math.round(cur.reduce((a,e)=>a+ +e.amount,0)),
       title:cat==='insurance'?'חידוש ביטוח':'אגרת רישוי',sub:cat==='insurance'?cur.map(e=>e.note.split(' עד')[0]).join(' + ')+' · לפי השנה האחרונה':'לפי השנה האחרונה',big:true});
   }
+  // 404 lease: km overage charged once at lease end
+  if(CAR==='404'){ const q=leaseQuota(); if(q.measured&&q.over>0&&q.L.end<=end)
+    items.push({date:q.L.end,cat:'lease',amount:Math.round(q.cost),title:'חריגת ק"מ (צפי)',sub:`${fmt(q.over)} ק"מ מעל ${fmt(q.L.quota)} · לא נגבה אם קונים את הרכב`,big:true}); }
   // running costs: avg of last 6 full months
   const cm=ym(t), ms=months().filter(k=>k<cm).slice(-6), bm=byMonthCat();
   const run={};
